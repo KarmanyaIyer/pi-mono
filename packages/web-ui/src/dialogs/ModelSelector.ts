@@ -251,11 +251,7 @@ export class ModelSelector extends DialogBase {
 		}
 		if (this.filterFree) {
 			filteredModels = filteredModels.filter(
-				({ model }) =>
-					!Number.isNaN(model.cost.input) &&
-					!Number.isNaN(model.cost.output) &&
-					model.cost.input === 0 &&
-					model.cost.output === 0,
+				({ model }) => model.cost.input === 0 && model.cost.output === 0,
 			);
 		}
 

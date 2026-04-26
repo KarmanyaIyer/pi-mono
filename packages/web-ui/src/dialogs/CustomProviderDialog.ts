@@ -14,8 +14,9 @@ import { discoverModels } from "../utils/model-discovery.js";
 /**
  * Try to extract per-1M-token pricing from a raw /models list item.
  * Handles OpenRouter (pricing.prompt/completion, per-token) and
- * Together AI (pricing.input/output, per-1M). Falls back to NaN
- * (displayed as "—") when pricing is not present.
+ * Together AI (pricing.input/output, per-1M). Falls back to -1
+ * (displayed as "—") when pricing is not present. -1 survives
+ * JSON/IndexedDB round-trips unlike NaN.
  */
 function parseEndpointCost(item: Record<string, any>): {
 	input: number;
@@ -42,7 +43,7 @@ function parseEndpointCost(item: Record<string, any>): {
 			}
 		}
 	}
-	return { input: NaN, output: NaN, cacheRead: NaN, cacheWrite: NaN };
+	return { input: -1, output: -1, cacheRead: -1, cacheWrite: -1 };
 }
 
 export class CustomProviderDialog extends DialogBase {
@@ -197,7 +198,7 @@ export class CustomProviderDialog extends DialogBase {
 				this.discoveredModels = imported;
 			}
 			const pricedCount = imported.filter((m) => {
-				return !Number.isNaN(m.cost.input);
+				return m.cost.input >= 0;
 			}).length;
 			const count = rawList.length || "?";
 			this.testSuccess =
@@ -229,7 +230,7 @@ export class CustomProviderDialog extends DialogBase {
 			baseUrl: this.baseUrl,
 			reasoning: false,
 			input: ["text"],
-			cost: { input: NaN, output: NaN, cacheRead: NaN, cacheWrite: NaN },
+			cost: { input: -1, output: -1, cacheRead: -1, cacheWrite: -1 },
 			contextWindow: 131072,
 			maxTokens: 4096,
 		};
