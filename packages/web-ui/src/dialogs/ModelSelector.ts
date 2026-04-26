@@ -250,7 +250,13 @@ export class ModelSelector extends DialogBase {
 			filteredModels = filteredModels.filter(({ model }) => model.input.includes("image"));
 		}
 		if (this.filterFree) {
-			filteredModels = filteredModels.filter(({ model }) => model.cost.input === 0 && model.cost.output === 0);
+			filteredModels = filteredModels.filter(
+				({ model }) =>
+					!Number.isNaN(model.cost.input) &&
+					!Number.isNaN(model.cost.output) &&
+					model.cost.input === 0 &&
+					model.cost.output === 0,
+			);
 		}
 
 		// Sort: when not searching, current model first then by provider.

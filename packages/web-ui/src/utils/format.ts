@@ -9,6 +9,7 @@ export function formatModelCost(cost: any): string {
 	if (!cost) return i18n("Free");
 	const input = cost.input || 0;
 	const output = cost.output || 0;
+	if (Number.isNaN(input) || Number.isNaN(output)) return "—";
 	if (input === 0 && output === 0) return i18n("Free");
 
 	// Format numbers with appropriate precision

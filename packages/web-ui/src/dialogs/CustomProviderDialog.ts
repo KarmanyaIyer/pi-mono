@@ -11,6 +11,40 @@ import { getAppStorage } from "../storage/app-storage.js";
 import type { CustomProvider, CustomProviderType } from "../storage/stores/custom-providers-store.js";
 import { discoverModels } from "../utils/model-discovery.js";
 
+/**
+ * Try to extract per-1M-token pricing from a raw /models list item.
+ * Handles OpenRouter (pricing.prompt/completion, per-token) and
+ * Together AI (pricing.input/output, per-1M). Falls back to NaN
+ * (displayed as "—") when pricing is not present.
+ */
+function parseEndpointCost(item: Record<string, any>): {
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+} {
+	const p = item.pricing;
+	if (p && typeof p === "object") {
+		// OpenRouter: values are per-token strings, multiply by 1M for $/M
+		if (p.prompt !== undefined || p.completion !== undefined) {
+			const input = parseFloat(p.prompt ?? "0") * 1_000_000;
+			const output = parseFloat(p.completion ?? "0") * 1_000_000;
+			if (!Number.isNaN(input) && !Number.isNaN(output)) {
+				return { input, output, cacheRead: 0, cacheWrite: 0 };
+			}
+		}
+		// Together AI: values are already $/M
+		if (p.input !== undefined || p.output !== undefined) {
+			const input = parseFloat(p.input ?? "0");
+			const output = parseFloat(p.output ?? "0");
+			if (!Number.isNaN(input) && !Number.isNaN(output)) {
+				return { input, output, cacheRead: 0, cacheWrite: 0 };
+			}
+		}
+	}
+	return { input: NaN, output: NaN, cacheRead: NaN, cacheWrite: NaN };
+}
+
 export class CustomProviderDialog extends DialogBase {
 	private provider?: CustomProvider;
 	private initialType?: CustomProviderType;
@@ -136,7 +170,7 @@ export class CustomProviderDialog extends DialogBase {
 				throw new Error(`HTTP ${response.status}: ${response.statusText}`);
 			}
 			const data = await response.json();
-			const rawList: Array<{ id: string }> = Array.isArray(data.data)
+			const rawList: Array<Record<string, any>> = Array.isArray(data.data)
 				? data.data
 				: Array.isArray(data.models)
 					? data.models
@@ -154,7 +188,7 @@ export class CustomProviderDialog extends DialogBase {
 						baseUrl: this.baseUrl,
 						reasoning: false,
 						input: ["text"],
-						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+						cost: parseEndpointCost(item),
 						contextWindow: 131072,
 						maxTokens: 4096,
 					}),
@@ -162,8 +196,14 @@ export class CustomProviderDialog extends DialogBase {
 			if (imported.length > 0) {
 				this.discoveredModels = imported;
 			}
+			const pricedCount = imported.filter((m) => {
+				return !Number.isNaN(m.cost.input);
+			}).length;
 			const count = rawList.length || "?";
-			this.testSuccess = `Connected: ${count} model(s) imported from endpoint`;
+			this.testSuccess =
+				pricedCount > 0
+					? `Connected: ${count} model(s) imported, ${pricedCount} with pricing`
+					: `Connected: ${count} model(s) imported (pricing unavailable for this endpoint)`;
 		} catch (error) {
 			this.testError = error instanceof Error ? error.message : String(error);
 		} finally {
@@ -189,7 +229,7 @@ export class CustomProviderDialog extends DialogBase {
 			baseUrl: this.baseUrl,
 			reasoning: false,
 			input: ["text"],
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			cost: { input: NaN, output: NaN, cacheRead: NaN, cacheWrite: NaN },
 			contextWindow: 131072,
 			maxTokens: 4096,
 		};
