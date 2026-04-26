@@ -136,12 +136,34 @@ export class CustomProviderDialog extends DialogBase {
 				throw new Error(`HTTP ${response.status}: ${response.statusText}`);
 			}
 			const data = await response.json();
-			const count = Array.isArray(data.data)
-				? data.data.length
+			const rawList: Array<{ id: string }> = Array.isArray(data.data)
+				? data.data
 				: Array.isArray(data.models)
-					? data.models.length
-					: "?";
-			this.testSuccess = `Connected: ${count} model(s) available at endpoint`;
+					? data.models
+					: [];
+			const imported = rawList
+				.filter((item) => {
+					return typeof item.id === "string" && item.id.length > 0;
+				})
+				.map(
+					(item): Model<any> => ({
+						id: item.id,
+						name: item.id.includes("/") ? item.id.split("/").pop()! : item.id,
+						api: this.type as any,
+						provider: this.name || "custom",
+						baseUrl: this.baseUrl,
+						reasoning: false,
+						input: ["text"],
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+						contextWindow: 131072,
+						maxTokens: 4096,
+					}),
+				);
+			if (imported.length > 0) {
+				this.discoveredModels = imported;
+			}
+			const count = rawList.length || "?";
+			this.testSuccess = `Connected: ${count} model(s) imported from endpoint`;
 		} catch (error) {
 			this.testError = error instanceof Error ? error.message : String(error);
 		} finally {
