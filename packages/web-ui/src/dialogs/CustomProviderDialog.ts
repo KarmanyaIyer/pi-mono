@@ -22,7 +22,9 @@ export class CustomProviderDialog extends DialogBase {
 	@state() private apiKey = "";
 	@state() private testing = false;
 	@state() private testError = "";
+	@state() private testSuccess = "";
 	@state() private discoveredModels: Model<any>[] = [];
+	@state() private newModelId = "";
 
 	protected modalWidth = "min(800px, 90vw)";
 	protected modalHeight = "min(700px, 90vh)";
@@ -58,7 +60,9 @@ export class CustomProviderDialog extends DialogBase {
 			this.discoveredModels = [];
 		}
 		this.testError = "";
+		this.testSuccess = "";
 		this.testing = false;
+		this.newModelId = "";
 	}
 
 	private updateDefaultBaseUrl() {
@@ -82,10 +86,17 @@ export class CustomProviderDialog extends DialogBase {
 	}
 
 	private async testConnection() {
-		if (!this.isAutoDiscoveryType()) return;
+		if (this.isAutoDiscoveryType()) {
+			await this.testAutoDiscovery();
+		} else {
+			await this.testManualConnection();
+		}
+	}
 
+	private async testAutoDiscovery() {
 		this.testing = true;
 		this.testError = "";
+		this.testSuccess = "";
 		this.discoveredModels = [];
 
 		try {
@@ -100,7 +111,7 @@ export class CustomProviderDialog extends DialogBase {
 				provider: this.name || this.type,
 			}));
 
-			this.testError = "";
+			this.testSuccess = `Connected — ${this.discoveredModels.length} models discovered`;
 		} catch (error) {
 			this.testError = error instanceof Error ? error.message : String(error);
 			this.discoveredModels = [];
@@ -108,6 +119,68 @@ export class CustomProviderDialog extends DialogBase {
 			this.testing = false;
 			this.requestUpdate();
 		}
+	}
+
+	private async testManualConnection() {
+		this.testing = true;
+		this.testError = "";
+		this.testSuccess = "";
+
+		try {
+			const headers: Record<string, string> = { "Content-Type": "application/json" };
+			if (this.apiKey) {
+				headers.Authorization = `Bearer ${this.apiKey}`;
+			}
+			const response = await fetch(`${this.baseUrl}/models`, { headers });
+			if (!response.ok) {
+				throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+			}
+			const data = await response.json();
+			const count = Array.isArray(data.data)
+				? data.data.length
+				: Array.isArray(data.models)
+					? data.models.length
+					: "?";
+			this.testSuccess = `Connected: ${count} model(s) available at endpoint`;
+		} catch (error) {
+			this.testError = error instanceof Error ? error.message : String(error);
+		} finally {
+			this.testing = false;
+			this.requestUpdate();
+		}
+	}
+
+	private addManualModel() {
+		const id = this.newModelId.trim();
+		if (!id) return;
+		if (
+			this.discoveredModels.some((m) => {
+				return m.id === id;
+			})
+		)
+			return;
+		const model: Model<any> = {
+			id,
+			name: id.includes("/") ? id.split("/").pop()! : id,
+			api: this.type as any,
+			provider: this.name || "custom",
+			baseUrl: this.baseUrl,
+			reasoning: false,
+			input: ["text"],
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			contextWindow: 131072,
+			maxTokens: 4096,
+		};
+		this.discoveredModels = [...this.discoveredModels, model];
+		this.newModelId = "";
+		this.requestUpdate();
+	}
+
+	private removeManualModel(modelId: string) {
+		this.discoveredModels = this.discoveredModels.filter((m) => {
+			return m.id !== modelId;
+		});
+		this.requestUpdate();
 	}
 
 	private async save() {
@@ -125,7 +198,7 @@ export class CustomProviderDialog extends DialogBase {
 				type: this.type,
 				baseUrl: this.baseUrl,
 				apiKey: this.apiKey || undefined,
-				models: this.isAutoDiscoveryType() ? undefined : this.provider?.models || [],
+				models: this.isAutoDiscoveryType() ? undefined : this.discoveredModels,
 			};
 
 			await storage.customProviders.set(provider);
@@ -138,6 +211,85 @@ export class CustomProviderDialog extends DialogBase {
 			console.error("Failed to save provider:", error);
 			alert(i18n("Failed to save provider"));
 		}
+	}
+
+	private renderManualModelsSection(): TemplateResult {
+		return html`
+			<div class="flex flex-col gap-3">
+				${Label({ children: "Models" })}
+				<p class="text-xs text-muted-foreground -mt-1">
+					Enter the model IDs you want to use (e.g.
+					<span class="font-mono">nvidia/llama-3.1-nemotron-70b-instruct</span>).
+				</p>
+
+				<div class="flex gap-2">
+					${Input({
+						value: this.newModelId,
+						placeholder: "Model ID",
+						onInput: (e: Event) => {
+							this.newModelId = (e.target as HTMLInputElement).value;
+							this.requestUpdate();
+						},
+						onKeyDown: (e: KeyboardEvent) => {
+							if (e.key === "Enter") {
+								this.addManualModel();
+							}
+						},
+					})}
+					${Button({
+						variant: "outline",
+						size: "sm",
+						disabled: !this.newModelId.trim(),
+						onClick: () => {
+							this.addManualModel();
+						},
+						children: "Add",
+					})}
+				</div>
+
+				${
+					this.discoveredModels.length > 0
+						? html`
+								<div class="flex flex-col gap-1 mt-1">
+									${this.discoveredModels.map(
+										(model) => html`
+											<div class="flex items-center justify-between px-3 py-2 rounded-md bg-muted/50 text-sm">
+												<span class="font-mono text-xs text-foreground truncate flex-1">${model.id}</span>
+												${Button({
+													variant: "ghost",
+													size: "sm",
+													onClick: () => {
+														this.removeManualModel(model.id);
+													},
+													children: "✕",
+												})}
+											</div>
+										`,
+									)}
+								</div>
+							`
+						: html`
+								<div class="text-xs text-muted-foreground py-2 text-center">
+									No models added yet.
+								</div>
+							`
+				}
+
+				<div class="flex gap-2 mt-1">
+					${Button({
+						onClick: () => {
+							this.testConnection();
+						},
+						variant: "outline",
+						disabled: this.testing || !this.baseUrl,
+						children: this.testing ? i18n("Testing...") : i18n("Test Connection"),
+					})}
+				</div>
+
+				${this.testSuccess ? html`<div class="text-sm text-green-600 dark:text-green-400">${this.testSuccess}</div>` : ""}
+				${this.testError ? html`<div class="text-sm text-destructive">${this.testError}</div>` : ""}
+			</div>
+		`;
 	}
 
 	protected override renderContent(): TemplateResult {
@@ -165,7 +317,7 @@ export class CustomProviderDialog extends DialogBase {
 							${Label({ htmlFor: "provider-name", children: i18n("Provider Name") })}
 							${Input({
 								value: this.name,
-								placeholder: i18n("e.g., My Ollama Server"),
+								placeholder: "e.g., NVIDIA NIM",
 								onInput: (e: Event) => {
 									this.name = (e.target as HTMLInputElement).value;
 									this.requestUpdate();
@@ -184,6 +336,9 @@ export class CustomProviderDialog extends DialogBase {
 								onChange: (value: string) => {
 									this.type = value as CustomProviderType;
 									this.baseUrl = "";
+									this.discoveredModels = [];
+									this.testError = "";
+									this.testSuccess = "";
 									this.updateDefaultBaseUrl();
 									this.requestUpdate();
 								},
@@ -195,7 +350,7 @@ export class CustomProviderDialog extends DialogBase {
 							${Label({ htmlFor: "base-url", children: i18n("Base URL") })}
 							${Input({
 								value: this.baseUrl,
-								placeholder: i18n("e.g., http://localhost:11434"),
+								placeholder: "e.g., https://integrate.api.nvidia.com/v1",
 								onInput: (e: Event) => {
 									this.baseUrl = (e.target as HTMLInputElement).value;
 									this.requestUpdate();
@@ -221,12 +376,15 @@ export class CustomProviderDialog extends DialogBase {
 								? html`
 									<div class="flex flex-col gap-2">
 										${Button({
-											onClick: () => this.testConnection(),
+											onClick: () => {
+												this.testConnection();
+											},
 											variant: "outline",
 											disabled: this.testing || !this.baseUrl,
 											children: this.testing ? i18n("Testing...") : i18n("Test Connection"),
 										})}
-										${this.testError ? html` <div class="text-sm text-destructive">${this.testError}</div> ` : ""}
+										${this.testSuccess ? html`<div class="text-sm text-green-600 dark:text-green-400">${this.testSuccess}</div>` : ""}
+										${this.testError ? html`<div class="text-sm text-destructive">${this.testError}</div>` : ""}
 										${
 											this.discoveredModels.length > 0
 												? html`
@@ -246,21 +404,23 @@ export class CustomProviderDialog extends DialogBase {
 										}
 									</div>
 								`
-								: html` <div class="text-sm text-muted-foreground">
-									${i18n("For manual provider types, add models after saving the provider.")}
-								</div>`
+								: this.renderManualModelsSection()
 						}
 					</div>
 				</div>
 
 				<div class="p-6 flex-shrink-0 border-t border-border flex justify-end gap-2">
 					${Button({
-						onClick: () => this.close(),
+						onClick: () => {
+							this.close();
+						},
 						variant: "ghost",
 						children: i18n("Cancel"),
 					})}
 					${Button({
-						onClick: () => this.save(),
+						onClick: () => {
+							this.save();
+						},
 						variant: "default",
 						disabled: !this.name || !this.baseUrl,
 						children: i18n("Save"),
